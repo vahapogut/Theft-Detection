@@ -50,6 +50,7 @@ class FakeCapture:
         return True
 
     def get(self, prop):
+        """Report the configured frame rate like cv2.VideoCapture.get."""
         self.operation_threads.add(threading.get_ident())
         return self.fps if prop == cv2.CAP_PROP_FPS else 0.0
 
@@ -168,6 +169,7 @@ class ThreadedCameraTests(unittest.TestCase):
                 camera.release()
 
     def test_file_sources_play_at_their_recorded_frame_rate(self):
+        """Pace recordings to their FPS instead of decoding as fast as possible."""
         with tempfile.NamedTemporaryFile(suffix=".mp4") as source:
             # Six frames at 20 FPS last 0.3 s; unpaced reads finished in about 0.06 s.
             capture = FakeCapture(eof_after=6, fps=20)
@@ -181,6 +183,7 @@ class ThreadedCameraTests(unittest.TestCase):
                 camera.release()
 
     def test_live_streams_are_not_throttled_to_reported_frame_rate(self):
+        """Keep live streams unthrottled, because their reads already block per frame."""
         capture = FakeCapture(fps=1)
         camera = ThreadedCamera("rtsp://camera/stream", capture_factory=lambda _: capture)
         try:
@@ -189,8 +192,12 @@ class ThreadedCameraTests(unittest.TestCase):
             camera.release()
 
     def test_unusable_file_frame_rates_fall_back_to_default(self):
+        """Fall back to the default rate for missing, invalid or failing FPS reads."""
         class BrokenCapture:
+            """Capture whose property reads fail like a broken native backend."""
+
             def get(self, _prop):
+                """Fail the way a native property read can."""
                 raise RuntimeError("native failure")
 
         self.assertAlmostEqual(file_frame_interval(FakeCapture(fps=25)), 0.04)
