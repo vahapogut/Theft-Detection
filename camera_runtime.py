@@ -19,6 +19,8 @@ import cv2
 FRAME_WIDTH = 1280
 FRAME_HEIGHT = 720
 MAX_CAMERAS = 32
+# Used when a recording reports no usable frame rate (0, NaN or implausible values).
+FALLBACK_FILE_FPS = 30.0
 DEFAULT_DETECTION = {
     "confidence": 0.35,
     "loitering_seconds": 5.0,
@@ -49,6 +51,17 @@ def redact_source(source):
     except (ValueError, TypeError):
         pass
     return "local source"
+
+
+def file_frame_interval(capture):
+    """Seconds between frames of a recording, so files play at their real speed."""
+    try:
+        fps = float(capture.get(cv2.CAP_PROP_FPS))
+    except Exception:
+        fps = 0.0
+    if not math.isfinite(fps) or not 1.0 <= fps <= 240.0:
+        fps = FALLBACK_FILE_FPS
+    return 1.0 / fps
 
 
 def _number(value, label, minimum, maximum):
@@ -234,6 +247,11 @@ class ThreadedCamera:
                     else:
                         cap.set(cv2.CAP_PROP_FRAME_WIDTH, FRAME_WIDTH)
                         cap.set(cv2.CAP_PROP_FRAME_HEIGHT, FRAME_HEIGHT)
+                        # Live sources deliver frames in real time; files decode as fast
+                        # as possible unless paced. Unpaced recordings finished several
+                        # times too quickly and distorted dwell-time rules.
+                        frame_interval = file_frame_interval(cap) if self._is_file else 0.0
+                        frame_due = time.monotonic()
                         while not self._stop.is_set() and not self._reconnect.is_set():
                             ret, frame = cap.read()
                             if self._stop.is_set() or self._reconnect.is_set():
@@ -252,8 +270,15 @@ class ThreadedCamera:
                                 self._frame_times.append(now)
                                 self._status, self._error = "active", None
                             delay = self._reconnect_initial
-                            # Bound CPU use for local files and backends that return immediately.
-                            if self._stop.wait(0.01):
+                            if frame_interval:
+                                # Never accumulate debt: a slow decoder plays slower
+                                # instead of bursting frames to catch up.
+                                frame_due = max(frame_due + frame_interval, now)
+                                pause = frame_due - time.monotonic()
+                            else:
+                                # Bound CPU use for backends that return immediately.
+                                pause = 0.01
+                            if self._stop.wait(max(pause, 0.0)):
                                 break
                 except Exception:
                     # Native error strings may contain the original URL and its credentials.

@@ -6,9 +6,12 @@ import time
 import unittest
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
-from camera_runtime import CameraManager, DEFAULT_DETECTION, ThreadedCamera, redact_source
+from camera_runtime import (
+    FALLBACK_FILE_FPS, CameraManager, DEFAULT_DETECTION, ThreadedCamera, file_frame_interval, redact_source,
+)
 
 
 TRIANGLE = [[10, 10], [200, 10], [200, 200]]
@@ -24,10 +27,11 @@ def wait_for(predicate, timeout=2):
 
 
 class FakeCapture:
-    def __init__(self, *, opened=True, block_after=None, eof_after=None):
+    def __init__(self, *, opened=True, block_after=None, eof_after=None, fps=0.0):
         self.opened = opened
         self.block_after = block_after
         self.eof_after = eof_after
+        self.fps = fps
         self.frame = np.ones((10, 10, 3), dtype=np.uint8)
         self.calls = 0
         self.in_read = False
@@ -44,6 +48,10 @@ class FakeCapture:
     def set(self, *_args):
         self.operation_threads.add(threading.get_ident())
         return True
+
+    def get(self, prop):
+        self.operation_threads.add(threading.get_ident())
+        return self.fps if prop == cv2.CAP_PROP_FPS else 0.0
 
     def read(self):
         self.operation_threads.add(threading.get_ident())
@@ -158,6 +166,37 @@ class ThreadedCameraTests(unittest.TestCase):
                 self.assertEqual(camera.get_health()["reconnect_attempts"], 1)
             finally:
                 camera.release()
+
+    def test_file_sources_play_at_their_recorded_frame_rate(self):
+        with tempfile.NamedTemporaryFile(suffix=".mp4") as source:
+            # Six frames at 20 FPS last 0.3 s; unpaced reads finished in about 0.06 s.
+            capture = FakeCapture(eof_after=6, fps=20)
+            started = time.monotonic()
+            camera = ThreadedCamera(source.name, capture_factory=lambda _: capture)
+            try:
+                wait_for(lambda: camera.get_health()["error"] == "Video source reached end of stream")
+                self.assertGreaterEqual(time.monotonic() - started, 0.25)
+                self.assertEqual(capture.calls, 7)
+            finally:
+                camera.release()
+
+    def test_live_streams_are_not_throttled_to_reported_frame_rate(self):
+        capture = FakeCapture(fps=1)
+        camera = ThreadedCamera("rtsp://camera/stream", capture_factory=lambda _: capture)
+        try:
+            wait_for(lambda: capture.calls >= 5, timeout=1)
+        finally:
+            camera.release()
+
+    def test_unusable_file_frame_rates_fall_back_to_default(self):
+        class BrokenCapture:
+            def get(self, _prop):
+                raise RuntimeError("native failure")
+
+        self.assertAlmostEqual(file_frame_interval(FakeCapture(fps=25)), 0.04)
+        for capture in (FakeCapture(fps=0), FakeCapture(fps=float("nan")), FakeCapture(fps=90000),
+                        BrokenCapture()):
+            self.assertAlmostEqual(file_frame_interval(capture), 1 / FALLBACK_FILE_FPS)
 
     def test_capture_errors_never_disclose_source_credentials(self):
         source = "rtsp://alice:very-secret@camera/private?token=another-secret"
