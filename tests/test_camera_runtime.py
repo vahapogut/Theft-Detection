@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from camera_runtime import (
-    FALLBACK_FILE_FPS, CameraManager, DEFAULT_DETECTION, ThreadedCamera, file_frame_interval, redact_source,
+    FALLBACK_FILE_FPS, CameraManager, DEFAULT_DETECTION, ThreadedCamera, _file_frame_interval, redact_source,
 )
 
 
@@ -200,10 +200,10 @@ class ThreadedCameraTests(unittest.TestCase):
                 """Fail the way a native property read can."""
                 raise RuntimeError("native failure")
 
-        self.assertAlmostEqual(file_frame_interval(FakeCapture(fps=25)), 0.04)
+        self.assertAlmostEqual(_file_frame_interval(FakeCapture(fps=25)), 0.04)
         for capture in (FakeCapture(fps=0), FakeCapture(fps=float("nan")), FakeCapture(fps=90000),
                         BrokenCapture()):
-            self.assertAlmostEqual(file_frame_interval(capture), 1 / FALLBACK_FILE_FPS)
+            self.assertAlmostEqual(_file_frame_interval(capture), 1 / FALLBACK_FILE_FPS)
 
     def test_capture_errors_never_disclose_source_credentials(self):
         source = "rtsp://alice:very-secret@camera/private?token=another-secret"

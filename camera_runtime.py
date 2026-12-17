@@ -53,8 +53,8 @@ def redact_source(source):
     return "local source"
 
 
-def file_frame_interval(capture):
-    """Seconds between frames of a recording, so files play at their real speed."""
+def _file_frame_interval(capture):
+    # Seconds per frame of a recording, so files play at their real speed.
     try:
         fps = float(capture.get(cv2.CAP_PROP_FPS))
     except Exception:
@@ -250,7 +250,7 @@ class ThreadedCamera:
                         # Live sources deliver frames in real time; files decode as fast
                         # as possible unless paced. Unpaced recordings finished several
                         # times too quickly and distorted dwell-time rules.
-                        frame_interval = file_frame_interval(cap) if self._is_file else 0.0
+                        frame_interval = _file_frame_interval(cap) if self._is_file else 0.0
                         frame_due = time.monotonic()
                         while not self._stop.is_set() and not self._reconnect.is_set():
                             ret, frame = cap.read()
